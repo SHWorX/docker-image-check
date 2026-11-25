@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Mock Docker CLI for the test suite.
+#
+# Read-only allow-list (Section 16.9): ps, inspect, image inspect, info.
+# Any other invocation is REJECTED with exit status 99, so a test fails if the
+# checker ever tries to modify Docker resources.
+#
+# Environment:
+#   MOCK_LOG         File that receives one line per invocation
+#   MOCK_DOCKER_DIR  Fixture directory
+#
+# Fixtures. <name> is one of: ps, info, inspect, image_inspect.
+# For inspect and image_inspect the TARGET is the last argument, with every
+# character outside [A-Za-z0-9_.-] replaced by "_" (so sha256:abc becomes
+# sha256_abc). The first existing prefix wins:
+#   <name>.<TARGET>   (inspect and image_inspect only)
+#   <name>
+# For the chosen prefix the mock prints <prefix>.out to stdout, <prefix>.err
+# (if present) to stderr, and exits with the status in <prefix>.rc (default 0).
+# No fixture at all: message on stderr, exit status 97.
+set -u
+
+log() { if [[ -n ${MOCK_LOG:-} ]]; then printf '%s\n' "$1" >>"$MOCK_LOG"; fi; }
+
+printf -v joined '%q ' "$@"
+
+name=""
+case ${1:-} in
+  ps)      name=ps ;;
+  info)    name=info ;;
+  inspect) name=inspect ;;
+  image)
+    if [[ ${2:-} == inspect ]]; then name=image_inspect; fi
+    ;;
+esac
+
+if [[ -z $name ]]; then
+  log "REJECTED docker ${joined}"
+  printf 'mock docker: REJECTED command (not on the read-only allow-list): docker %s\n' "$joined" >&2
+  exit 99
+fi
+
+log "docker ${joined}"
+
+dir=${MOCK_DOCKER_DIR:-}
+prefix=""
+if [[ -n $dir ]]; then
+  target=""
+  for arg in "$@"; do target=$arg; done
+  safe=${target//[^A-Za-z0-9_.-]/_}
+  if [[ ($name == inspect || $name == image_inspect) && -f $dir/$name.$safe.out ]]; then
+    prefix=$dir/$name.$safe
+  elif [[ -f $dir/$name.out ]]; then
+    prefix=$dir/$name
+  fi
+fi
+
+if [[ -z $prefix ]]; then
+  printf 'mock docker: no fixture for %s\n' "$name" >&2
+  exit 97
+fi
+
+while IFS= read -r line || [[ -n $line ]]; do
+  printf '%s\n' "$line"
+done <"$prefix.out"
+
+if [[ -f $prefix.err ]]; then
+  while IFS= read -r line || [[ -n $line ]]; do
+    printf '%s\n' "$line" >&2
+  done <"$prefix.err"
+fi
+
+rc=0
+if [[ -f $prefix.rc ]]; then
+  read -r rc <"$prefix.rc"
+fi
+exit "$rc"

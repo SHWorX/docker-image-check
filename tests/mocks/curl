@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# Mock curl for the test suite.
+#
+# The checker runs curl as:   curl -q -K <config file>
+# The mock reads that config file, records what it needs, and answers from
+# fixtures, so tests can emulate registries, token servers, redirects, rate
+# limits and network failures.
+#
+# Environment:
+#   MOCK_LOG        Records, one per line:
+#                     curl <argv>                          the real argument list
+#                     curl-config[<path>]: <line>          every config-file line
+#                     curl-config-mode: <octal mode>       mode of the config file
+#                     curl-config-path: <path>             (to check later removal)
+#                     curl-request: <METHOD> <URL> auth=<none|bearer|basic>
+#   MOCK_CURL_DIR   Fixture directory (see below)
+#   MOCK_CURL_BODY, MOCK_CURL_RC   Legacy mode, used when no -K file is given.
+#
+# SMTP requests (url smtp:// or smtps://) are answered by default as if the
+# server accepted the mail. They are recorded as
+#   curl-smtp: url=<url> from=<addr> rcpt=<a,b> ssl-reqd=<yes|no> tls12=<yes|no> user=<set|none> proto=<p>
+# and the uploaded message is copied to $MOCK_CURL_DIR/.smtp.<N>.msg (N = 1, 2, ...).
+# Fixtures $MOCK_CURL_DIR/smtp.rc or smtp.<N>.rc give a curl exit status to
+# simulate a failure, and smtp.err (optional) the message printed on stderr.
+#
+# Telegram requests (a url ending in /bot<token>/sendMessage) are answered by
+# default with {"ok":true,...}. They are recorded as
+#   curl-telegram: chat_id=<id>
+# and the message text is copied to $MOCK_CURL_DIR/.tg.<N>.txt (N = 1, 2, ...).
+# Fixtures $MOCK_CURL_DIR/tg.rc or tg.<N>.rc (a curl exit status), tg.err (stderr
+# text for such a failure), tg.status or tg.<N>.status (HTTP status, default
+# 200), and tg.body or tg.<N>.body (response body).
+#
+# Fixtures (all optional except status). For a request METHOD (GET|HEAD) to URL
+# with auth kind KIND (none|bearer|basic), let
+#   KEY    = URL without scheme and without query string, every character
+#            outside [A-Za-z0-9._-] replaced by "_"
+#   PREFIX = $MOCK_CURL_DIR/KEY.METHOD
+#   N      = how many times this KEY/METHOD/KIND was requested so far (1-based)
+# For each of  status  hdrs  body  rc  the first existing file wins:
+#   PREFIX.KIND.N.F   PREFIX.KIND.F   PREFIX.N.F   PREFIX.F
+# status : HTTP status code
+# effective : URL reported as url_effective (default: the requested URL); use it
+#          to emulate a redirect to another host
+# hdrs   : response header lines; if the first line is not an "HTTP/" status
+#          line, "HTTP/1.1 <status>" is prepended. A file may contain several
+#          complete responses (to emulate redirects); then it is written as is.
+# body   : response body (GET only)
+# rc     : curl exit status to simulate a transport failure (e.g. 28)
+# No status and no rc fixture: message on stderr and exit status 97.
+set -u
+
+log() { if [[ -n ${MOCK_LOG:-} ]]; then printf '%s\n' "$1" >>"$MOCK_LOG"; fi; }
+
+printf -v joined '%q ' "$@"
+log "curl ${joined}"
+
+cfgfile=""
+prev=""
+for arg in "$@"; do
+  if [[ $prev == -K || $prev == --config ]]; then cfgfile=$arg; fi
+  prev=$arg
+done
+
+# ---- legacy mode: no config file ------------------------------------------
+if [[ -z $cfgfile ]]; then
+  if [[ -n ${MOCK_CURL_BODY:-} && -f ${MOCK_CURL_BODY} ]]; then
+    while IFS= read -r line || [[ -n $line ]]; do printf '%s\n' "$line"; done <"$MOCK_CURL_BODY"
+  fi
+  exit "${MOCK_CURL_RC:-0}"
+fi
+
+# ---- config-file mode -----------------------------------------------------
+if [[ -f $cfgfile ]]; then
+  log "curl-config-path: $cfgfile"
+  log "curl-config-mode: $(stat -c '%a' "$cfgfile")"
+  while IFS= read -r line || [[ -n $line ]]; do
+    log "curl-config[$cfgfile]: $line"
+  done <"$cfgfile"
+fi
+
+url="" outfile="" dumpfile="" writeout="" is_head=false
+mail_from="" upload="" smtp_user="none" ssl_reqd=no tls12=no proto=""
+rcpts=()
+dataurl=()
+headers=()
+re='^([a-z0-9.-]+)([[:space:]]*=[[:space:]]*"(.*)")?[[:space:]]*$'
+while IFS= read -r line || [[ -n $line ]]; do
+  [[ $line =~ $re ]] || continue
+  name=${BASH_REMATCH[1]}
+  value=${BASH_REMATCH[3]}
+  value=${value//\\\"/\"}
+  value=${value//\\\\/\\}
+  case $name in
+    url)         url=$value ;;
+    output)      outfile=$value ;;
+    dump-header) dumpfile=$value ;;
+    write-out)   writeout=$value ;;
+    header)      headers+=("$value") ;;
+    head)        is_head=true ;;
+    mail-from)   mail_from=$value ;;
+    mail-rcpt)   rcpts+=("$value") ;;
+    upload-file) upload=$value ;;
+    user)        smtp_user=set ;;
+    proto)       proto=$value ;;
+    data-urlencode) dataurl+=("$value") ;;
+    ssl-reqd)    ssl_reqd=yes ;;
+    tlsv1.2)     tls12=yes ;;
+  esac
+done <"$cfgfile"
+
+# ---- SMTP ------------------------------------------------------------------
+if [[ $url == smtp://* || $url == smtps://* ]]; then
+  list=""
+  for r in "${rcpts[@]}"; do list+="${list:+,}$r"; done
+  log "curl-smtp: url=$url from=$mail_from rcpt=$list ssl-reqd=$ssl_reqd tls12=$tls12 user=$smtp_user proto=$proto"
+  sdir=${MOCK_CURL_DIR:-/tmp}
+  sn=0
+  if [[ -f $sdir/.smtp.count ]]; then read -r sn <"$sdir/.smtp.count"; fi
+  sn=$((sn + 1))
+  printf '%s\n' "$sn" >"$sdir/.smtp.count"
+  if [[ -z $upload || ! -r $upload ]]; then
+    printf 'curl: (26) mock: cannot read the upload file\n' >&2
+    exit 26
+  fi
+  : >"$sdir/.smtp.$sn.msg"
+  while IFS= read -r line || [[ -n $line ]]; do printf '%s\n' "$line" >>"$sdir/.smtp.$sn.msg"; done <"$upload"
+  src=""
+  for cand in "$sdir/smtp.$sn.rc" "$sdir/smtp.rc"; do
+    if [[ -f $cand ]]; then src=$cand; break; fi
+  done
+  if [[ -n $src ]]; then
+    read -r rc <"$src"
+    if [[ $rc -ne 0 ]]; then
+      if [[ -f $sdir/smtp.err ]]; then
+        while IFS= read -r line || [[ -n $line ]]; do printf '%s\n' "$line" >&2; done <"$sdir/smtp.err"
+      else
+        printf 'curl: (%s) mock simulated SMTP failure\n' "$rc" >&2
+      fi
+      exit "$rc"
+    fi
+  fi
+  exit 0
+fi
+
+# ---- Telegram Bot API -------------------------------------------------------
+if [[ $url == */bot*/sendMessage ]]; then
+  tdir=${MOCK_CURL_DIR:-/tmp}
+  tn=0
+  if [[ -f $tdir/.tg.count ]]; then read -r tn <"$tdir/.tg.count"; fi
+  tn=$((tn + 1))
+  printf '%s\n' "$tn" >"$tdir/.tg.count"
+  chat="" textfile=""
+  for d in "${dataurl[@]}"; do
+    case $d in
+      chat_id=*) chat=${d#chat_id=} ;;
+      text@*)    textfile=${d#text@} ;;
+    esac
+  done
+  log "curl-telegram: chat_id=$chat"
+  : >"$tdir/.tg.$tn.txt"
+  if [[ -n $textfile && -r $textfile ]]; then
+    while IFS= read -r line || [[ -n $line ]]; do printf '%s\n' "$line" >>"$tdir/.tg.$tn.txt"; done <"$textfile"
+  fi
+  tfind() {   # tfind FIELD -> path of the first existing fixture
+    local cand
+    for cand in "$tdir/tg.$tn.$1" "$tdir/tg.$1"; do
+      if [[ -f $cand ]]; then printf '%s' "$cand"; return 0; fi
+    done
+    return 1
+  }
+  if f=$(tfind rc); then
+    read -r rc <"$f"
+    if [[ $rc -ne 0 ]]; then
+      if [[ -f $tdir/tg.err ]]; then
+        while IFS= read -r line || [[ -n $line ]]; do printf '%s\n' "$line" >&2; done <"$tdir/tg.err"
+      else
+        printf 'curl: (%s) mock simulated Telegram failure\n' "$rc" >&2
+      fi
+      if [[ -n $writeout ]]; then printf '000'; fi
+      exit "$rc"
+    fi
+  fi
+  tstatus=200
+  if f=$(tfind status); then read -r tstatus <"$f"; fi
+  if [[ -n $outfile ]]; then
+    : >"$outfile"
+    if f=$(tfind body); then
+      while IFS= read -r line || [[ -n $line ]]; do printf '%s\n' "$line" >>"$outfile"; done <"$f"
+    elif [[ $tstatus == 200 ]]; then
+      printf '{"ok":true,"result":{"message_id":1}}\n' >"$outfile"
+    fi
+  fi
+  if [[ -n $writeout ]]; then printf '%s' "$tstatus"; fi
+  exit 0
+fi
+
+method=GET
+if [[ $is_head == true ]]; then method=HEAD; fi
+kind=none
+for h in "${headers[@]}"; do
+  case $h in
+    "Authorization: Bearer "*) kind=bearer ;;
+    "Authorization: Basic "*)  kind=basic ;;
+  esac
+done
+log "curl-request: $method $url auth=$kind"
+
+key=${url#https://}
+key=${key%%\?*}
+key=${key//[^A-Za-z0-9._-]/_}
+prefix=${MOCK_CURL_DIR:-/nonexistent}/$key.$method
+
+countfile=${MOCK_CURL_DIR:-/tmp}/.count.$key.$method.$kind
+n=0
+if [[ -f $countfile ]]; then read -r n <"$countfile"; fi
+n=$((n + 1))
+printf '%s\n' "$n" >"$countfile"
+
+find_fixture() {   # find_fixture FIELD -> prints the path of the first match
+  local f=$1 cand
+  for cand in "$prefix.$kind.$n.$f" "$prefix.$kind.$f" "$prefix.$n.$f" "$prefix.$f"; do
+    if [[ -f $cand ]]; then printf '%s' "$cand"; return 0; fi
+  done
+  return 1
+}
+
+if rcfile=$(find_fixture rc); then
+  read -r rc <"$rcfile"
+  if [[ $rc -ne 0 ]]; then
+    printf 'curl: (%s) mock simulated failure\n' "$rc" >&2
+    if [[ -n $writeout ]]; then printf '000 %s' "$url"; fi
+    exit "$rc"
+  fi
+fi
+
+if ! statusfile=$(find_fixture status); then
+  printf 'mock curl: no fixture for %s %s (kind=%s, call %s)\n' "$method" "$key" "$kind" "$n" >&2
+  exit 97
+fi
+read -r status <"$statusfile"
+
+if [[ -n $dumpfile ]]; then
+  : >"$dumpfile"
+  if hdrfile=$(find_fixture hdrs); then
+    first=true
+    while IFS= read -r line || [[ -n $line ]]; do
+      if [[ $first == true && $line != HTTP/* ]]; then printf 'HTTP/1.1 %s\r\n' "$status" >>"$dumpfile"; fi
+      first=false
+      printf '%s\r\n' "$line" >>"$dumpfile"
+    done <"$hdrfile"
+    printf '\r\n' >>"$dumpfile"
+  else
+    printf 'HTTP/1.1 %s\r\n\r\n' "$status" >>"$dumpfile"
+  fi
+fi
+
+if [[ -n $outfile ]]; then
+  : >"$outfile"
+  if [[ $method == GET ]] && bodyfile=$(find_fixture body); then
+    while IFS= read -r line || [[ -n $line ]]; do printf '%s\n' "$line" >>"$outfile"; done <"$bodyfile"
+  fi
+fi
+
+if [[ -n $writeout ]]; then
+  effective=$url
+  if efffile=$(find_fixture effective); then read -r effective <"$efffile"; fi
+  printf '%s %s' "$status" "$effective"
+fi
+exit 0

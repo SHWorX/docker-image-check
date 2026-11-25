@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Minimal jq stand-in for the test suite.
+
+Used ONLY when the real jq is not installed on the machine running the tests.
+The checker's jq programs are deliberately restricted to this subset, so they
+can be exercised here; the same programs run against the real jq whenever the
+suite is run on a machine that has it (for example the Raspberry Pi).
+
+Usage: jq [-r] [-e] [--arg NAME VALUE]... PROGRAM [FILE]
+
+PROGRAM := STAGE ( '|' STAGE )*
+STAGE   := EXPR ( ',' EXPR )*          (each EXPR yields its outputs in turn)
+EXPR    := PATH [ '//' JSON_LITERAL ]  |  'keys'  |  'keys[]'  |  'length'
+PATH    := '.' STEP*          (a lone '.' is the identity)
+STEP    := .name | .[N] | .["key"] | .[$var] | []     (optionally + '?')
+"""
+import json
+import re
+import sys
+
+
+class JqError(Exception):
+    pass
+
+
+STEP_RE = re.compile(
+    r'\.([A-Za-z_][A-Za-z0-9_]*)'              # 1: .name
+    r'|\.?\[(-?\d+)\]'                         # 2: .[N] or [N]
+    r'|\.?\[("(?:[^"\\]|\\.)*")\]'             # 3: .["key"] or ["key"]
+    r'|\.?\[\$([A-Za-z_][A-Za-z0-9_]*)\]'      # 4: .[$var]
+    r'|\.?\[\]'                                # .[] or []
+    r'|(\?)'                                   # 5: ?
+)
+
+
+def parse_path(path):
+    if not path.startswith('.'):
+        raise SystemExit("jq shim: unsupported program: " + path)
+    steps = []
+    if path == '.':
+        return steps
+    pos = 0
+    while pos < len(path):
+        m = STEP_RE.match(path, pos)
+        if not m or m.end() == pos:
+            raise SystemExit("jq shim: unsupported syntax near: " + path[pos:])
+        if m.group(5):
+            if not steps:
+                raise SystemExit("jq shim: stray '?'")
+            steps[-1] = steps[-1][:2] + (True,)
+        elif m.group(1) is not None:
+            steps.append(('key', m.group(1), False))
+        elif m.group(2) is not None:
+            steps.append(('idx', int(m.group(2)), False))
+        elif m.group(3) is not None:
+            steps.append(('key', json.loads(m.group(3)), False))
+        elif m.group(4) is not None:
+            steps.append(('var', m.group(4), False))
+        else:
+            steps.append(('iter', None, False))
+        pos = m.end()
+    return steps
+
+
+def typename(v):
+    return {type(None): 'null', bool: 'boolean', int: 'number', float: 'number',
+            str: 'string', list: 'array', dict: 'object'}[type(v)]
+
+
+def apply_step(v, kind, arg, variables):
+    if kind == 'var':
+        if arg not in variables:
+            raise SystemExit("jq shim: undefined variable $" + arg)
+        kind, arg = 'key', variables[arg]
+    if kind == 'key':
+        if v is None:
+            return [None]
+        if isinstance(v, dict):
+            return [v.get(arg)]
+        raise JqError('Cannot index %s with "%s"' % (typename(v), arg))
+    if kind == 'idx':
+        if v is None:
+            return [None]
+        if isinstance(v, list):
+            return [v[arg] if -len(v) <= arg < len(v) else None]
+        raise JqError('Cannot index %s with number' % typename(v))
+    if isinstance(v, list):
+        return list(v)
+    if isinstance(v, dict):
+        return list(v.values())
+    raise JqError('Cannot iterate over %s' % typename(v))
+
+
+def split_top(text, sep):
+    """Split on SEP outside of double-quoted strings and brackets."""
+    parts, depth, quote, cur, i = [], 0, False, [], 0
+    while i < len(text):
+        c = text[i]
+        if quote:
+            cur.append(c)
+            if c == '\\' and i + 1 < len(text):
+                cur.append(text[i + 1])
+                i += 1
+            elif c == '"':
+                quote = False
+        elif c == '"':
+            quote = True
+            cur.append(c)
+        elif c in '[(':
+            depth += 1
+            cur.append(c)
+        elif c in '])':
+            depth -= 1
+            cur.append(c)
+        elif c == sep and depth == 0:
+            parts.append(''.join(cur))
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    parts.append(''.join(cur))
+    return parts
+
+
+def run_stage(stage, values, variables):
+    parts = split_top(stage, ',')
+    if len(parts) > 1:
+        out = []
+        for v in values:
+            for part in parts:
+                out.extend(run_expr(part, [v], variables))
+        return out
+    return run_expr(stage, values, variables)
+
+
+def run_expr(stage, values, variables):
+    stage = stage.strip()
+    if stage == 'length':
+        out = []
+        for v in values:
+            out.append(0 if v is None else len(v) if isinstance(v, (list, dict, str)) else abs(v))
+        return out
+    if stage in ('keys', 'keys[]'):
+        out = []
+        for v in values:
+            if not isinstance(v, dict):
+                raise JqError('%s (%s) has no keys' % (typename(v), json.dumps(v)))
+            keys = sorted(v.keys())
+            out.extend(keys if stage == 'keys[]' else [keys])
+        return out
+
+    alt, has_alt = None, False
+    m = re.match(r'^(.*?)\s*//\s*(.+)$', stage)
+    if m:
+        stage, alt, has_alt = m.group(1), json.loads(m.group(2)), True
+    steps = parse_path(stage.strip())
+
+    result = []
+    for v in values:
+        cur = [v]
+        for kind, arg, optional in steps:
+            nxt = []
+            for x in cur:
+                try:
+                    nxt.extend(apply_step(x, kind, arg, variables))
+                except JqError:
+                    if not optional:
+                        raise
+            cur = nxt
+        if has_alt:
+            truthy = [x for x in cur if x is not None and x is not False]
+            cur = truthy if truthy else [alt]
+        result.extend(cur)
+    return result
+
+
+def main(argv):
+    raw = False
+    exit_status = False
+    variables = {}
+    args = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == '-r':
+            raw = True
+        elif a == '-e':
+            exit_status = True
+        elif a == '--arg':
+            variables[argv[i + 1]] = argv[i + 2]
+            i += 2
+        elif a.startswith('-') and len(a) > 1:
+            raise SystemExit("jq shim: unsupported option " + a)
+        else:
+            args.append(a)
+        i += 1
+    if not args:
+        raise SystemExit("jq shim: missing program")
+    program = args[0]
+    files = args[1:]
+
+    try:
+        text = open(files[0]).read() if files else sys.stdin.read()
+        data = json.loads(text)
+    except (OSError, ValueError) as e:
+        sys.stderr.write("jq: error (at %s): %s\n" % (files[0] if files else "<stdin>", e))
+        return 2
+
+    try:
+        values = [data]
+        for stage in split_top(program, '|'):
+            values = run_stage(stage, values, variables)
+    except JqError as e:
+        sys.stderr.write("jq: error: %s\n" % e)
+        return 5
+
+    for v in values:
+        if raw and isinstance(v, str):
+            print(v)
+        else:
+            print(json.dumps(v, indent=2))
+    if exit_status:
+        if not values:
+            return 4
+        if values[-1] is None or values[-1] is False:
+            return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

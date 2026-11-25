@@ -1,0 +1,5 @@
+.env
+.idea
+.ash_history
+*.zip
+*.gz
