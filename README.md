@@ -1,4 +1,4 @@
-# Docker Registry Monitor
+# Docker Image Check
  
 A lightweight, non-intrusive Bash utility designed to audit running Docker containers against their upstream registries. Stay informed about available updates without the risk of automatic pulls or service restarts.
  
