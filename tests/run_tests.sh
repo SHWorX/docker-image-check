@@ -2095,7 +2095,7 @@ report_run() { fx_mixed; use_base_config; run_script; REPORT=$(<"$OUT"); }
 test_report_header_date_host_and_summary() {
   report_run
   assert_rc 1 || return 1                                  # one check failed
-  [[ $REPORT == "Docker Image Update Report"$'\n'"=========================="$'\n\n'"Date: "* ]] || { fail "header: ${REPORT:0:80}"; return 1; }
+  [[ $REPORT == "Docker Image Check Report"$'\n'"=========================="$'\n\n'"Date: "* ]] || { fail "header: ${REPORT:0:80}"; return 1; }
   [[ $REPORT =~ Date:\ [0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}$'\n'Host:\ [^$'\n']+ ]] || { fail "date/host lines"; return 1; }
   [[ $REPORT == *$'Summary\n=======\n\nUpdates available: 1\nUp to date: 1\nFailed checks: 1\nSkipped: 2' ]] || { fail "summary: ${REPORT: -120}"; return 1; }
 }
@@ -2193,7 +2193,7 @@ test_policy_updates_or_errors_is_silent_when_everything_is_current() {
 
 test_policy_always_reports_even_when_everything_is_current() {
   fx_pi; policy_run always
-  assert_rc 0 && assert_out_has "Docker Image Update Report" && assert_out_has "Up to date: 2" &&
+  assert_rc 0 && assert_out_has "Docker Image Check Report" && assert_out_has "Up to date: 2" &&
     assert_err_has "all images up to date"
 }
 
@@ -2212,7 +2212,7 @@ test_policy_updates_reports_when_an_update_exists() {
 
 test_dry_run_prints_the_report_even_when_nothing_is_due() {
   fx_pi; policy_run updates-or-errors --dry-run
-  assert_rc 0 && assert_out_has "Docker Image Update Report" && assert_err_has "Dry run: no notification is sent (policy 'updates-or-errors' would send nothing)"
+  assert_rc 0 && assert_out_has "Docker Image Check Report" && assert_err_has "Dry run: no notification is sent (policy 'updates-or-errors' would send nothing)"
 }
 
 test_dry_run_states_what_the_policy_would_send() {
@@ -2323,7 +2323,7 @@ test_a_due_notification_sends_exactly_one_email_with_the_report() {
     grep -q '^Subject: \[docker-image-check\] .*: all images up to date' "$m" &&
     grep -q '^MIME-Version: 1.0' "$m" && grep -q '^Content-Type: text/plain; charset=UTF-8' "$m" &&
     grep -q '^Auto-Submitted: auto-generated' "$m" && grep -q '^Date: ' "$m" && grep -q '^Message-ID: <' "$m" &&
-    grep -q 'Docker Image Update Report' "$m" || { fail "message headers or body missing: $(head -c 600 "$m")"; return 1; }
+    grep -q 'Docker Image Check Report' "$m" || { fail "message headers or body missing: $(head -c 600 "$m")"; return 1; }
 }
 
 test_the_message_uses_crlf_line_endings_only() {
@@ -2516,7 +2516,7 @@ test_the_report_is_still_printed_when_delivery_fails() {
   fx_pi; mail_config cfg_always
   echo 7 >"$CFX/smtp.rc"
   run_script
-  assert_rc 4 && assert_out_has "Docker Image Update Report"
+  assert_rc 4 && assert_out_has "Docker Image Check Report"
 }
 
 test_smtp_error_text_never_contains_the_password() {
@@ -2545,7 +2545,7 @@ tg_bad() { cfx_resp_tg "$1" "$2" "{\"ok\":false,\"error_code\":$2,\"description\
 mk_report() {   # mk_report FILE ENTRIES: a report-shaped text with ENTRIES update entries
   local file=$1 n=$2 i
   {
-    printf 'Docker Image Update Report\n==========================\n\nDate: 2026-11-24 10:00:00\nHost: testhost\n\n'
+    printf 'Docker Image Check Report\n==========================\n\nDate: 2026-11-24 10:00:00\nHost: testhost\n\n'
     printf 'UPDATE_AVAILABLE\n----------------\n\n'
     for (( i = 1; i <= n; i++ )); do
       printf 'Container: ENTRY-%d-START\n  Project: project-%d\n  Image: example.org/team/application-%d:latest\n' "$i" "$i" "$i"
@@ -2577,10 +2577,10 @@ sc_tg_send() { if send_telegram_report; then printf 'RESULT:ok|%s\n' "$TG_PARTS"
 # --- chunking -----------------------------------------------------------------------------
 
 test_a_short_text_is_one_message_without_a_part_marker() {
-  printf 'Docker Image Update Report\n\nUpdates available: 0\n' >"$SANDBOX/s.txt"
+  printf 'Docker Image Check Report\n\nUpdates available: 0\n' >"$SANDBOX/s.txt"
   local -a f; mapfile -t f < <(chunk_files "$SANDBOX/s.txt")
   assert_eq "${#f[@]}" 1 || return 1
-  assert_eq "$(<"${f[0]}")" "$(printf 'Docker Image Update Report\n\nUpdates available: 0')"
+  assert_eq "$(<"${f[0]}")" "$(printf 'Docker Image Check Report\n\nUpdates available: 0')"
 }
 
 test_a_long_report_is_split_only_between_entries_in_order() {
@@ -2670,7 +2670,7 @@ test_a_due_notification_is_sent_to_telegram_as_well_as_email() {
   assert_eq "$(smtp_calls)" 1 || return 1
   assert_err_has "Telegram message sent (1 part(s))" || return 1
   local -a lines; mapfile -t lines <"$(tg_text 1)"
-  [[ ${lines[0]} == "[docker-image-check] "*": all images up to date" && -z ${lines[1]} && ${lines[2]} == "Docker Image Update Report" ]] ||
+  [[ ${lines[0]} == "[docker-image-check] "*": all images up to date" && -z ${lines[1]} && ${lines[2]} == "Docker Image Check Report" ]] ||
     { fail "unexpected message start: ${lines[*]:0:3}"; return 1; }
   [[ $(grep -c '^curl-telegram: chat_id=-100123456$' "$SANDBOX/mock.log") -eq 1 ]] || { fail "chat id"; return 1; }
   # fidelity: after the subject line and a blank line, the Telegram text is the report printed to stdout
@@ -2852,10 +2852,10 @@ test_the_token_is_only_sent_to_telegram() {
 }
 
 test_the_message_text_keeps_newlines_and_utf8() {
-  printf 'Docker Image Update Report\nProject: caf\xc3\xa9 \xe2\x82\xac & 100%% + more\n' >"$SANDBOX/report.txt"
+  printf 'Docker Image Check Report\nProject: caf\xc3\xa9 \xe2\x82\xac & 100%% + more\n' >"$SANDBOX/report.txt"
   local out; out=$(in_notify sc_tg_send 2>&1)
   assert_eq "$(results_of "$out")" "ok|1" || return 1
-  assert_eq "$(<"$(tg_text 1)")" "$(printf '[docker-image-check] testhost: 3 updates available\n\nDocker Image Update Report\nProject: caf\xc3\xa9 \xe2\x82\xac & 100%% + more')"
+  assert_eq "$(<"$(tg_text 1)")" "$(printf '[docker-image-check] testhost: 3 updates available\n\nDocker Image Check Report\nProject: caf\xc3\xa9 \xe2\x82\xac & 100%% + more')"
 }
 
 test_the_telegram_timeout_is_validated() {

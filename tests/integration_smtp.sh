@@ -250,7 +250,7 @@ PYEOF
 FROM=checker@example.com
 TO=admin@example.com
 BODY=$TMP/report.txt
-printf 'Docker Image Update Report\n==========================\nHost: testhost\n\nUPDATE_AVAILABLE\n  Container: demo\n' >"$BODY"
+printf 'Docker Image Check Report\n==========================\nHost: testhost\n\nUPDATE_AVAILABLE\n  Container: demo\n' >"$BODY"
 USER_OK=mailer
 PASS_OK='S3cret:pw"x'
 
@@ -286,7 +286,7 @@ import json, sys
 m = [json.loads(l) for l in open(sys.argv[1]) if '"msg"' in l][-1]["data"]
 assert m.count("\r\n") == m.count("\n"), "bare LF in the message"
 assert "Subject: [docker-image-check] testhost: 1 update available\r\n" in m
-assert "Docker Image Update Report\r\n" in m
+assert "Docker Image Check Report\r\n" in m
 assert "\r\n\r\n" in m
 PYEOF
 check "the message arrives with CRLF line endings, intact" $?
@@ -337,24 +337,24 @@ PYEOF
 check "lines starting with a dot survive SMTP transparency (dot-stuffing)" $? "$out"
 
 # 9. several recipients
-printf 'Docker Image Update Report\n' >"$BODY"
+printf 'Docker Image Check Report\n' >"$BODY"
 TO="a@x.org, b@y.org c@z.org"
 out=$(deliver starttls "$P_STARTTLS" "$USER_OK" "$PASS_OK")
 [[ $(srv rcpts) == "a@x.org,b@y.org,c@z.org" ]]; check "all recipients are accepted" $? "$(srv rcpts)"
 TO=admin@example.com
 
 # 10. non-ASCII report
-printf 'Docker Image Update Report\nProject: caf\xc3\xa9\n' >"$BODY"
+printf 'Docker Image Check Report\nProject: caf\xc3\xa9\n' >"$BODY"
 out=$(deliver starttls "$P_STARTTLS" "$USER_OK" "$PASS_OK")
 python3 - "$SERVER_LOG" <<'PYEOF'
 import base64, json, sys
 m = [json.loads(l) for l in open(sys.argv[1]) if '"msg"' in l][-1]["data"]
 head, body = m.split("\r\n\r\n", 1)
 assert "Content-Transfer-Encoding: base64" in head, head
-assert base64.b64decode(body.replace("\r\n", "")).decode() == "Docker Image Update Report\nProject: caf\u00e9\n"
+assert base64.b64decode(body.replace("\r\n", "")).decode() == "Docker Image Check Report\nProject: caf\u00e9\n"
 PYEOF
 check "a non-ASCII report is sent as base64 and decodes to the original" $? "$out"
-printf 'Docker Image Update Report\n' >"$BODY"
+printf 'Docker Image Check Report\n' >"$BODY"
 
 # 11. nothing sensitive in the process list while a message is being sent
 FROM=slow@example.com

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# docker-image-check.sh - Docker image update checker (monitoring only).
+# docker-image-check.sh - Docker image check (monitoring only).
 #
 # This script never pulls, updates, restarts, or modifies containers or images.
 # See "Architecture and Technical Specifications" (revision 2.3) for the design.
@@ -62,6 +62,11 @@ readonly DEFAULT_CONFIG_FILE="/etc/docker-image-check/config.conf"
 readonly DEFAULT_RUNTIME_DIR="/run/docker-image-check"
 
 # --- Configuration defaults (Section 10.2) ------------------------------------
+# The configuration key USER names the account the systemd service runs as. It is
+# consumed by install.sh (which renders it into the unit file); the script only
+# validates it and compares it with the current user. It is stored in
+# CONFIG_USER because USER is a standard environment variable.
+CONFIG_USER=""
 LOG_LEVEL="INFO"
 NOTIFICATION_POLICY="updates-or-errors"
 EXCLUDED_CONTAINERS=""
@@ -84,7 +89,7 @@ TELEGRAM_TIMEOUT="30"
 
 # Whitelist of keys accepted in the configuration file (Section 10.4).
 declare -rA CONFIG_KEY_OK=(
-  [LOG_LEVEL]=1 [NOTIFICATION_POLICY]=1
+  [USER]=1 [LOG_LEVEL]=1 [NOTIFICATION_POLICY]=1
   [EXCLUDED_CONTAINERS]=1 [EXCLUDED_IMAGES]=1
   [REGISTRY_TIMEOUT]=1 [REGISTRY_RETRIES]=1 [REGISTRY_AUTH_FILE]=1
   [SMTP_HOST]=1 [SMTP_PORT]=1 [SMTP_TIMEOUT]=1 [SMTP_SECURITY]=1 [SMTP_USERNAME]=1
@@ -276,6 +281,10 @@ parse_config_file() {
       value=${value%"${value##*[![:space:]]}"}
     fi
 
+    # USER must not overwrite the environment variable of the same name.
+    if [[ $key == USER ]]; then
+      key=CONFIG_USER
+    fi
     # $key was validated against the whitelist above, so this is safe.
     printf -v "$key" '%s' "$value"
   done <"$file"
@@ -288,6 +297,19 @@ validate_config() {
   local -a errors=()
   local -a notif=()
   local msg rcpt
+
+  if [[ -n $CONFIG_USER ]]; then
+    if ! [[ $CONFIG_USER =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+      errors+=("USER must be a valid account name (lowercase letters, digits, '_' and '-')")
+    elif [[ $CONFIG_USER != "$(id -un 2>/dev/null || true)" ]]; then
+      # Not fatal: administrators may run the script manually as another user.
+      if [[ $DRY_RUN == true ]]; then
+        log_debug "Configuration USER=$CONFIG_USER differs from the current user"
+      else
+        log_warning "Configuration USER=$CONFIG_USER differs from the current user; rerun install.sh after changing USER"
+      fi
+    fi
+  fi
 
   case $LOG_LEVEL in
     DEBUG|INFO|WARNING|ERROR) ;;
@@ -415,6 +437,7 @@ log_effective_config() {
   [[ -z $TELEGRAM_BOT_TOKEN ]] || token=set
 
   log_debug "Config file: $CONFIG_FILE"
+  log_debug "Config: USER=${CONFIG_USER:-(not set)}"
   log_debug "Config: LOG_LEVEL=$LOG_LEVEL NOTIFICATION_POLICY=$NOTIFICATION_POLICY" \
             "REGISTRY_TIMEOUT=$REGISTRY_TIMEOUT REGISTRY_RETRIES=$REGISTRY_RETRIES"
   log_debug "Config: EXCLUDED_CONTAINERS='$EXCLUDED_CONTAINERS' EXCLUDED_IMAGES='$EXCLUDED_IMAGES'" \
@@ -2097,7 +2120,7 @@ generate_report() {
   sort_container_ids
 
   {
-    printf 'Docker Image Update Report\n==========================\n\n'
+    printf 'Docker Image Check Report\n==========================\n\n'
     printf 'Date: %s\nHost: %s\n\n' "$now" "$(clean_field "${HOSTNAME:-unknown}")"
 
     if (( ${#RUN_ERRORS[@]} > 0 )); then

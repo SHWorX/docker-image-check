@@ -1,6 +1,8 @@
-# Docker Image Update Checker configuration
+# Docker Image Check configuration
 # Installed as /etc/docker-image-check/config.conf (owner coder:coder, mode 0600).
 # Configure the required email settings before enabling the systemd timer.
+
+USER=
 
 LOG_LEVEL=INFO
 NOTIFICATION_POLICY=updates-or-errors
@@ -13,8 +15,13 @@ REGISTRY_TIMEOUT=15
 REGISTRY_RETRIES=3
 # REGISTRY_AUTH_FILE=/absolute/path/to/registry-auth.json
 
-SMTP_HOST=
+#########################################################
+# Email notifications
 # SMTP_PORT is derived from SMTP_SECURITY when omitted.
+# SMTP_TIMEOUT is optional, default: 30
+#########################################################
+SMTP_HOST=
+# SMTP_PORT=
 SMTP_PORT=
 SMTP_SECURITY=starttls
 SMTP_USERNAME=
@@ -23,6 +30,10 @@ EMAIL_FROM=
 EMAIL_TO=
 # SMTP_TIMEOUT=30
 
+#########################################################
+# Telegram notifications
+# TELEGRAM_TIMEOUT is optional, default: 30
+#########################################################
 TELEGRAM_ENABLED=false
 # TELEGRAM_BOT_TOKEN=
 # TELEGRAM_CHAT_ID=

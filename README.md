@@ -1,148 +1,94 @@
-# Docker Image Update Checker
-
-A lightweight Bash utility that checks running Docker containers for newer
-images in their registries and sends a consolidated report by email and,
-optionally, Telegram.
-
-**Monitoring only:** the checker never pulls images, updates or restarts
-containers, or modifies Docker resources. Updates remain a manual operation.
-
-## Requirements
-
-- Linux with systemd
-- Bash, Docker CLI, `curl`, `jq`, and `flock`
-- `sha256sum` and standard GNU utilities
-- A Linux user named `coder`, with access to Docker (normally via the `docker`
-  group)
-
+# Docker Registry Monitor
+ 
+A lightweight, non-intrusive Bash utility designed to audit running Docker containers against their upstream registries. Stay informed about available updates without the risk of automatic pulls or service restarts.
+ 
+## Overview
+This tool bridges the gap between manual checks and automated "watchdog" services. It provides administrators with a consolidated report of which containers are running outdated images, while strictly adhering to a **monitoring-only** policy. It never modifies your Docker environment, ensuring that updates remain a deliberate, manual operation.
+ 
+## Key Features
+- **Non-Intrusive Auditing**: Never pulls images, restarts containers, or modifies Docker resources.
+- **Advanced Manifest Resolution**: Handles complex registry interactions, including image indexes, platform selection, and digest verification.
+- **Automatic Container Discovery**: Scans all running containers, including those managed by Docker Compose.
+- **Granular Exclusions**: Easily skip specific containers or image patterns via configuration.
+- **Consolidated Reporting**: Receive detailed audit results via SMTP Email and/or Telegram Bot notifications.
+- **Systemd Integration**: Reliable scheduling via native systemd timers with randomized delays and persistence.
+ 
+## System Requirements
+- **Operating System**: Linux with `systemd`.
+- **Shell**: Bash 5.0 or newer.
+- **Dependencies**: `docker`, `curl`, `jq`, `flock`, `sha256sum`, and standard GNU utilities.
+- **Permissions**: A designated service account (non-root recommended) with access to the `docker` group.
+ 
 ## Installation
-
-Extract the project archive and enter its directory:
-
+ 
+### 1. Preparation
+Extract the archive and enter the project directory:
 ```bash
-tar -xzf Docker_Update_Checker_Implemented.tar.gz
-cd Docker_Update_Checker
+tar -xzf docker-image-check.tar.gz
+cd docker-image-check
 ```
-
-Run the installer as root:
-
+ 
+### 2. Deployment
+Run the installer as root. You must specify the system user account that will perform the checks (e.g., `coder` or your own username):
 ```bash
-sudo ./install.sh
+sudo ./install.sh --user <username>
 ```
-
-On a fresh installation, the installer places the example configuration at
-`/etc/docker-image-check/config.conf` and deliberately leaves the timer
-disabled. Edit the configuration:
-
+This command installs the script to `/usr/local/bin`, creates the configuration directory, and sets up the systemd service units.
+ 
+### 3. Configuration
+The installer places a template at `/etc/docker-image-check/config.conf`. Edit this file to provide your SMTP credentials and notification preferences:
 ```bash
 sudo nano /etc/docker-image-check/config.conf
 ```
-
-At minimum, configure `SMTP_HOST`, `EMAIL_FROM`, and `EMAIL_TO`. Configure
-SMTP security and credentials as required. Telegram is optional; enable it
-with `TELEGRAM_ENABLED=true` and provide the bot token and chat ID.
-
-Then run the installer again to enable and start the daily timer:
-
+*Note: The tool requires valid SMTP settings to enable automated scheduling.*
+ 
+### 4. Activation
+After configuring your credentials, run the installer one more time to enable and start the daily systemd timer:
 ```bash
 sudo ./install.sh
 ```
-
-You can provide your own initial configuration instead of the example:
-
-```bash
-sudo ./install.sh --config /path/to/config.conf
-```
-
-The configuration is installed with owner `coder:coder` and permissions
-`0600`. Re-running the installer preserves an existing configuration and
-enforces those permissions; it does not overwrite credentials or local
-settings.
-
-The installer expects the `coder` account and `docker` group to exist. Ensure
-that `coder` has Docker access before relying on scheduled checks.
-
+ 
 ## Usage
-
-Run a check manually:
-
+ 
+### Manual Audit
+Trigger an immediate check using your service account:
 ```bash
-sudo -u coder /usr/local/bin/docker-image-check.sh
+sudo -u <username> /usr/local/bin/docker-image-check.sh
 ```
-
-Run checks without sending notifications:
-
+ 
+### Dry Run
+Verify container discovery and registry connectivity without sending notifications:
 ```bash
-sudo -u coder /usr/local/bin/docker-image-check.sh --dry-run
+/usr/local/bin/docker-image-check.sh --dry-run
 ```
-
-Show command-line help:
-
+ 
+### Maintenance and Monitoring
+Manage the automated schedule and view logs using standard systemd tools:
 ```bash
-/usr/local/bin/docker-image-check.sh --help
-```
-
-The systemd timer runs the checker daily at **06:00**, with a randomized delay
-of up to 10 minutes. `Persistent=true` causes a missed run to be triggered
-when the timer becomes active again.
-
-Check timer and service status:
-
-```bash
+# Check the status of the daily timer
 systemctl status docker-image-check.timer
-systemctl list-timers docker-image-check.timer
-systemctl status docker-image-check.service
-```
-
-View service logs:
-
-```bash
+ 
+# View the execution history and logs
 journalctl -u docker-image-check.service
 ```
-
-The notification policy is controlled by `NOTIFICATION_POLICY`:
-
-- `always` — send a report on every run.
-- `updates` — notify only when updates are available.
-- `updates-or-errors` — notify when updates are available or a check fails
-  (the default).
-
+ 
+## Troubleshooting (Exit Codes)
+The utility communicates its status via the following exit codes:
+- **0**: Check completed successfully (regardless of update status).
+- **1**: Audit failure (one or more registries returned errors).
+- **2**: Configuration or dependency error.
+- **3**: Resource lock (another instance is currently running).
+- **4**: Notification failure (the report could not be delivered).
+ 
 ## Uninstallation
-
-Run the uninstaller as root:
-
+To remove the script and systemd units while preserving your configuration:
 ```bash
 sudo ./uninstall.sh
 ```
-
-This stops and disables the timer and removes the installed script and
-systemd unit files. **The configuration and credentials are retained** at
-`/etc/docker-image-check/config.conf`.
-
-To also permanently remove the configuration and credentials:
-
+To perform a complete cleanup, including credentials and logs:
 ```bash
 sudo ./uninstall.sh --purge-config
 ```
-
-## Exit codes
-
-| Code | Meaning |
-|---:|---|
-| `0` | Checks completed successfully |
-| `1` | One or more image or registry checks failed |
-| `2` | Configuration or dependency error |
-| `3` | Another execution is already running |
-| `4` | Required email notification delivery failed |
-
-An available update is not itself an execution failure. Optional Telegram
-delivery failures are logged as warnings and do not change the exit code.
-
-## Project files
-
-- `docker-image-check.sh` — main checker
-- `config.example` — initial configuration template
-- `install.sh`, `uninstall.sh` — installation and removal
-- `systemd/` — systemd service and timer units
-- `tests/` — test suite
-- `Architecture_and_Technical_Specifications.md` — detailed design and behavior
+ 
+---
+*Built for reliability and manual oversight in Docker environments.*

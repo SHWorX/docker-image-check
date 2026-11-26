@@ -8,6 +8,7 @@ readonly CONFIG_FILE=$CONFIG_DIR/config.conf
 readonly INSTALL_BIN=/usr/local/bin/docker-image-check.sh
 readonly SERVICE_FILE=/etc/systemd/system/docker-image-check.service
 readonly TIMER_FILE=/etc/systemd/system/docker-image-check.timer
+readonly TMPFILES_FILE=/etc/tmpfiles.d/docker-image-check.conf
 
 usage() {
   cat <<'USAGE'
@@ -42,7 +43,8 @@ command -v systemctl >/dev/null 2>&1 || fail "systemctl is required"
 systemctl disable --now docker-image-check.timer >/dev/null 2>&1 || true
 systemctl stop docker-image-check.service >/dev/null 2>&1 || true
 
-rm -f -- "$TIMER_FILE" "$SERVICE_FILE" "$INSTALL_BIN"
+rm -f -- "$TIMER_FILE" "$SERVICE_FILE" "$INSTALL_BIN" "$TMPFILES_FILE"
+rmdir -- /run/docker-image-check 2>/dev/null || rm -rf -- /run/docker-image-check
 systemctl daemon-reload || fail "systemd daemon-reload failed after removing unit files"
 systemctl reset-failed docker-image-check.service >/dev/null 2>&1 || true
 

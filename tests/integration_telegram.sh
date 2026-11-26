@@ -179,7 +179,7 @@ result() { grep -o 'RESULT:.*' <<<"$1" | head -1 | sed 's/^RESULT://'; }
 mk_report() {
   local file=$1 n=$2 i
   {
-    printf 'Docker Image Update Report\n==========================\n\nDate: 2026-11-24 10:00:00\nHost: testhost\n\n'
+    printf 'Docker Image Check Report\n==========================\n\nDate: 2026-11-24 10:00:00\nHost: testhost\n\n'
     printf 'UPDATE_AVAILABLE\n----------------\n\n'
     for (( i = 1; i <= n; i++ )); do
       printf 'Container: ENTRY-%d-START\n  Project: project-%d\n  Image: example.org/team/application-%d:latest\n' "$i" "$i" "$i"
@@ -193,7 +193,7 @@ echo "real curl: $(curl --version | head -1 | cut -d' ' -f1-2); fake Bot API on 
 
 # 1. one message: text, chat and encoding arrive exactly as written
 REPORT=$TMP/report.txt
-printf 'Docker Image Update Report\n==========================\n\nProject: caf\xc3\xa9 \xe2\x82\xac & + %% # = ; " '"'"' \\ /\nSummary: 100%% done\n' >"$REPORT"
+printf 'Docker Image Check Report\n==========================\n\nProject: caf\xc3\xa9 \xe2\x82\xac & + %% # = ; " '"'"' \\ /\nSummary: 100%% done\n' >"$REPORT"
 out=$(deliver "$REPORT")
 [[ $(result "$out") == "ok|1" ]]; check "a short report is delivered in one message" $? "$out"
 python3 - "$SERVER_LOG" "$REPORT" "$SUBJECT" "$CHAT" <<'ENDOFCHK'
