@@ -1,5 +1,5 @@
 [Unit]
-Description=Docker Image Check
+Description=Docker Image Update Checker
 Wants=network-online.target docker.service
 After=network-online.target docker.service
 

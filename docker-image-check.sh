@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# docker-image-check.sh - Docker image check (monitoring only).
+# docker-image-check.sh - Docker image update checker (monitoring only).
 #
 # This script never pulls, updates, restarts, or modifies containers or images.
 # See "Architecture and Technical Specifications" (revision 2.3) for the design.
@@ -28,7 +28,9 @@
 #                                   (default: /etc/docker-image-check/config.conf)
 #   DOCKER_IMAGE_CHECK_RUNTIME_DIR  Directory for the lock file
 #                                   (default: $RUNTIME_DIRECTORY set by systemd,
-#                                   else /run/docker-image-check)
+#                                   else /run/docker-image-check if usable,
+#                                   else a private per-user directory in /tmp,
+#                                   which is what cron/manual runs use)
 #   DOCKER_IMAGE_CHECK_RETRY_BASE   Base delay in seconds for registry retry
 #                                   backoff (default 1; 0 disables sleeping)
 #   DOCKER_CONFIG                   Docker configuration directory (standard
@@ -62,9 +64,10 @@ readonly DEFAULT_CONFIG_FILE="/etc/docker-image-check/config.conf"
 readonly DEFAULT_RUNTIME_DIR="/run/docker-image-check"
 
 # --- Configuration defaults (Section 10.2) ------------------------------------
-# The configuration key USER names the account the systemd service runs as. It is
-# consumed by install.sh (which renders it into the unit file); the script only
-# validates it and compares it with the current user. It is stored in
+# The configuration key USER names the account the scheduled job (systemd
+# service or cron entry) runs as. It is consumed by install.sh (which renders it
+# into the unit file or cron entry); the script only validates it and compares
+# it with the current user. It is stored in
 # CONFIG_USER because USER is a standard environment variable.
 CONFIG_USER=""
 LOG_LEVEL="INFO"
@@ -110,7 +113,7 @@ WORKDIR=""
 # =============================================================================
 # All log output goes to stderr. Under systemd (JOURNAL_STREAM is set) lines
 # carry a syslog priority prefix so journald records the correct level;
-# otherwise a timestamped human-readable format is used.
+# otherwise (cron, terminal) a timestamped human-readable format is used.
 # Secrets must never be passed to these functions.
 
 declare -rA LOG_LEVEL_NUM=([DEBUG]=0 [INFO]=1 [WARNING]=2 [ERROR]=3)
@@ -466,11 +469,29 @@ load_config() {
 # Resolution order:
 #   1. DOCKER_IMAGE_CHECK_RUNTIME_DIR (testing)
 #   2. RUNTIME_DIRECTORY (set by systemd for RuntimeDirectory=)
-#   3. /run/docker-image-check, if it exists and is writable
+#   3. /run/docker-image-check, if it exists and is writable (created by the
+#      installer's tmpfiles.d entry when the systemd scheduler is used)
 #   4. $XDG_RUNTIME_DIR/docker-image-check (manual runs by an unprivileged
 #      user); this lock is NOT shared with the systemd service, so a warning
 #      is logged.
+#   5. /tmp/docker-image-check-<uid>, a private per-user directory. This is
+#      what cron jobs and manual runs use on systems without systemd, so the
+#      tool does not depend on systemd in any way.
+
+# make_private_runtime_dir DIR: create DIR (mode 0700) if needed and verify it is
+# a real directory (not a symlink), owned by the current user and not writable
+# by anyone else. Returns non-zero if it cannot be made safe.
+make_private_runtime_dir() {
+  local dir=$1
+  [[ ! -L $dir ]] || return 1
+  [[ -d $dir ]] || mkdir -m 0700 -- "$dir" 2>/dev/null || [[ -d $dir ]] || return 1
+  [[ -d $dir && ! -L $dir && -O $dir && -w $dir ]] || return 1
+  [[ $(stat -c %a -- "$dir" 2>/dev/null) == 700 ]] || chmod 0700 -- "$dir" 2>/dev/null || return 1
+}
+
 resolve_runtime_dir() {
+  local fallback_dir=/tmp/$SCRIPT_NAME-$EUID
+
   if [[ -n ${DOCKER_IMAGE_CHECK_RUNTIME_DIR:-} ]]; then
     RUNTIME_DIR=$DOCKER_IMAGE_CHECK_RUNTIME_DIR
   elif [[ -n ${RUNTIME_DIRECTORY:-} ]]; then
@@ -483,9 +504,12 @@ resolve_runtime_dir() {
       die "$EXIT_CONFIG" "Cannot create runtime directory $RUNTIME_DIR"
     log_warning "$DEFAULT_RUNTIME_DIR is not available; using $RUNTIME_DIR." \
                 "This lock is not shared with the systemd service."
+  elif make_private_runtime_dir "$fallback_dir"; then
+    RUNTIME_DIR=$fallback_dir
+    log_debug "$DEFAULT_RUNTIME_DIR is not available; using $RUNTIME_DIR"
   else
     die "$EXIT_CONFIG" \
-      "No usable runtime directory: $DEFAULT_RUNTIME_DIR does not exist or is not writable (it is created by the systemd unit's RuntimeDirectory=)"
+      "No usable runtime directory: $DEFAULT_RUNTIME_DIR is not available and $fallback_dir could not be used (set DOCKER_IMAGE_CHECK_RUNTIME_DIR to a writable directory)"
   fi
 
   [[ -d $RUNTIME_DIR && -w $RUNTIME_DIR ]] ||
@@ -2120,7 +2144,7 @@ generate_report() {
   sort_container_ids
 
   {
-    printf 'Docker Image Check Report\n==========================\n\n'
+    printf 'Docker Image Update Report\n==========================\n\n'
     printf 'Date: %s\nHost: %s\n\n' "$now" "$(clean_field "${HOSTNAME:-unknown}")"
 
     if (( ${#RUN_ERRORS[@]} > 0 )); then
@@ -2201,7 +2225,7 @@ print_file() {
 
 # emit_report: build the report and apply the policy. The report goes to
 # stdout (the logs go to stderr) when it is due or in --dry-run mode, so it is
-# also recorded in the journal. A due notification is then delivered.
+# also recorded in the journal (systemd) or the cron log file. A due notification is then delivered.
 emit_report() {
   REPORT_FILE=$WORKDIR/report.txt
   generate_report "$REPORT_FILE"

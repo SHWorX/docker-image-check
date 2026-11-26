@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily Docker Image Check
+Description=Daily Docker Image Update Check
 
 [Timer]
 OnCalendar=*-*-* 06:00:00
