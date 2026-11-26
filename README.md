@@ -1,4 +1,4 @@
-# Docker Registry Monitor
+# Docker Image Check
  
 A lightweight, non-intrusive Bash utility designed to audit running Docker containers against their upstream registries. Stay informed about available updates without the risk of automatic pulls or service restarts.
  
@@ -18,6 +18,48 @@ This tool bridges the gap between manual checks and automated "watchdog" service
 - **Shell**: Bash 5.0 or newer.
 - **Dependencies**: `docker`, `curl`, `jq`, `flock`, `sha256sum`, and standard GNU utilities.
 - **Permissions**: A designated service account (non-root recommended) with access to the `docker` group.
+
+## Example Email Notification
+This is an example of how the notification via email looks like:
+```plain  
+Docker Image Update Report
+==========================
+
+Date: 2026-11-25 21:52:34
+Host: rpi41
+
+UPDATE_AVAILABLE
+----------------
+
+Container: fail2ban-ui
+Project: fail2ban-ui
+Service: fail2ban-ui
+Image: swissmakers/fail2ban-ui:latest
+Reason: a different image is published for this platform
+Compared: platform image manifest (linux/arm64/v8)
+
+Local digest:
+sha256:8e008489b67c5b4fcb7bdcc6c75eb543d122c0c50a53928f9c785a9ab84d369d
+
+Remote digest:
+sha256:857c073dd703ee608536f6dec99350e4667f95a5b3869c8ad734f899669086ef
+
+UP_TO_DATE
+----------
+
+Container: pihole
+Project: pi-hole
+Service: pihole
+Image: pihole/pihole:latest
+
+Summary
+=======
+
+Updates available: 1
+Up to date: 1
+Failed checks: 0
+Skipped: 0
+```
  
 ## Installation
  
