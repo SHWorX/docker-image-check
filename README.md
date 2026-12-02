@@ -1,4 +1,4 @@
-# Docker Image Check
+# Docker Registry Monitor
  
 A lightweight, non-intrusive Bash utility designed to audit running Docker containers against their upstream registries. Stay informed about available updates without the risk of automatic pulls or service restarts.
  
@@ -79,6 +79,18 @@ systemctl status docker-image-check.timer
 
 # View the execution history and logs
 journalctl -u docker-image-check.service
+```
+If `systemctl status docker-image-check.timer` shows this output:
+```bash
+○ docker-image-check.timer - Daily Docker Image Update Check
+     Loaded: loaded (/etc/systemd/system/docker-image-check.timer; disabled; preset: enabled)
+     Active: inactive (dead)
+    Trigger: n/a
+   Triggers: ● docker-image-check.service
+```
+Then the timer is not enabled. To enable the timer, execute this command:
+```bash
+systemctl enable --now docker-image-check.timer
 ```
 **cron:**
 ```bash

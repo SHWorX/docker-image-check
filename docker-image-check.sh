@@ -49,7 +49,7 @@ if (( BASH_VERSINFO[0] < 5 )); then
 fi
 
 readonly SCRIPT_NAME="docker-image-check"
-readonly SCRIPT_VERSION="0.9.0-stage9"
+readonly SCRIPT_VERSION="1.0.2"
 
 # --- Exit codes (Section 13) --------------------------------------------------
 readonly EXIT_OK=0
