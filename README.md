@@ -169,6 +169,8 @@ To perform a complete cleanup, including credentials and the cron log:
 ```bash
 sudo ./uninstall.sh --purge-config
 ```
+## License
+Beacon is open-sourced software licensed under the [MIT License](./LICENSE.md).
  
 ---
 *Built for reliability and manual oversight in Docker environments.*
