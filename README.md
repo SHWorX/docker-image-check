@@ -1,4 +1,4 @@
-# Docker Registry Monitor
+# Docker Image Check
  
 A lightweight, non-intrusive Bash utility designed to audit running Docker containers against their upstream registries. Stay informed about available updates without the risk of automatic pulls or service restarts.
  
@@ -170,7 +170,7 @@ To perform a complete cleanup, including credentials and the cron log:
 sudo ./uninstall.sh --purge-config
 ```
 ## License
-Beacon is open-sourced software licensed under the [MIT License](./LICENSE.md).
+Docker Image Check is open-sourced software licensed under the [MIT License](./LICENSE.md).
  
 ---
 *Built for reliability and manual oversight in Docker environments.*
