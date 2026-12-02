@@ -104,6 +104,54 @@ tail /var/log/docker-image-check.log
 ### Runtime directory and lock
 The checker takes a lock so two runs never overlap. With systemd the lock lives in `/run/docker-image-check`; otherwise (cron, manual runs) it uses a private per-user directory `/tmp/docker-image-check-<uid>`. No manual setup is required.
 
+## Notification example
+Notifications in both ways (email and Telegram) will look like the example below.
+```plain
+Docker Image Update Report
+==========================
+
+Date: 2026-12-02 10:16:19
+Host: rpi41
+
+UPDATE_AVAILABLE
+----------------
+
+Container: fail2ban-ui
+Project: fail2ban-ui
+Service: fail2ban-ui
+Image: swissmakers/fail2ban-ui:latest
+Reason: a different image is published for this platform
+Compared: platform image manifest (linux/arm64/v8)
+
+Local digest:
+sha256:857c073dd703ee608536f6dec99350e4667f95a5b3869c8ad734f899669086ef
+
+Remote digest:
+sha256:e0daf1a12a80d7ab3b1e0850956362fab71e9fb5a8c26771918cdebf8fdb4470
+
+Project directory:
+/var/Docker/fail2ban-ui
+
+Compose file(s):
+/var/Docker/fail2ban-ui/docker-compose.yml
+
+UP_TO_DATE
+----------
+
+Container: pihole
+Project: pi-hole
+Service: pihole
+Image: pihole/pihole:latest
+
+Summary
+=======
+
+Updates available: 1
+Up to date: 1
+Failed checks: 0
+Skipped: 0
+```
+
 ## Troubleshooting (Exit Codes)
 The utility communicates its status via the following exit codes:
 - **0**: Check completed successfully (regardless of update status).
