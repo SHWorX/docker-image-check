@@ -29,7 +29,7 @@ cd docker-image-check
 ```
  
 ### 2. Deployment
-Run the installer as root. You must specify the system user account that will perform the checks (e.g., `coder` or your own username), and you can choose how the check is scheduled:
+Run the installer as root. You must specify the system user account that will perform the checks, and you can choose how the check is scheduled:
 ```bash
 sudo ./install.sh --user <username> --scheduler systemd   # systemd service + daily timer
 sudo ./install.sh --user <username> --scheduler cron      # /etc/cron.d job
